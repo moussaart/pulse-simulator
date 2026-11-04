@@ -188,9 +188,18 @@ class TrainingWorker:
         self.config = config if config is not None else load_worker_config(config_path)
         # Building the engine validates the algorithm, movement pattern and dt,
         # so a bad config fails here rather than hours into a run.
+        if anchors is not None:
+            resolved_anchors = list(anchors)
+        else:
+            from src.api.map_snapshot import build_anchors_from_data
+            extra_anchors = (self.config.extra or {}).get("anchors")
+            resolved_anchors = build_anchors_from_data(extra_anchors) if extra_anchors else []
+            if not resolved_anchors:
+                resolved_anchors = default_anchor_layout(num_anchors)
+
         self.engine = AITrainingEngine(
             self.config,
-            anchors=list(anchors) if anchors else default_anchor_layout(num_anchors),
+            anchors=resolved_anchors,
         )
 
         self.run_dir = run_dir or self._default_run_dir()
@@ -444,6 +453,8 @@ class TrainingWorker:
                         if index < len(reward_cumulative)
                         else None
                     )
+                filter_extra = per_agent.get("filter_extra") or {}
+                dc_record = per_agent.get("duty_cycle") or {}
                 self.recorder.record({
                     "step": step_id,
                     "time": float(sim_time or 0.0),
@@ -453,6 +464,18 @@ class TrainingWorker:
                     "step_energy_uJ": energy.get("step_energy_uJ"),
                     "cumulative_energy_uJ": energy.get("cumulative_energy_uJ"),
                     "total_power_mW": energy.get("total_power_mW"),
+                    "uwb_window_open": energy.get(
+                        "uwb_window_open", filter_extra.get("uwb_window_open")
+                    ),
+                    "duty_cycle_period": filter_extra.get(
+                        "duty_cycle_period",
+                        dc_record.get("duty_cycle_period", filter_extra.get("cycle_length")),
+                    ),
+                    "imu_only_percentage": filter_extra.get(
+                        "imu_only_percentage",
+                        dc_record.get("imu_only_percentage"),
+                    ),
+                    "mode": filter_extra.get("mode"),
                     "backend": metrics.get("backend"),
                     "provide_imu": metrics.get("provide_imu"),
                     "reward_step": reward_step,
@@ -460,6 +483,9 @@ class TrainingWorker:
                 })
 
             frame = self._state_frame(report["agents"], step_id, actions)
+            if reward:
+                frame["reward_step"] = _jsonable(reward.get("reward_step"))
+                frame["reward_cumulative"] = _jsonable(reward.get("reward_cumulative"))
             self._last_frame = frame
             if self.frames is not None:
                 self.frames.publish(frame)
@@ -503,6 +529,28 @@ class TrainingWorker:
             tag_position_gt = list(obs.get("tag_position_gt", [0.0, 0.0]))
             while len(tag_position_gt) < 3:
                 tag_position_gt.append(0.0)
+            filter_extra = obs.get("filter_extra") or agent_record.get("filter_extra") or {}
+            obs_dc = obs.get("duty_cycle") or agent_record.get("duty_cycle") or {}
+            merged_dc = dict(obs_dc) if isinstance(obs_dc, dict) else {}
+            for dc_key in (
+                "duty_cycle_period",
+                "imu_only_percentage",
+                "hybrid_percentage",
+                "cycle_length",
+                "active_window",
+                "t_imu",
+                "t_uwb",
+                "uwb_window_open",
+                "mode",
+                "cycle_phase_time",
+                "cycle_time",
+                "time_since_uwb",
+                "pos_cov_trace",
+            ):
+                if dc_key in filter_extra and filter_extra[dc_key] is not None:
+                    merged_dc[dc_key] = filter_extra[dc_key]
+
+            obs_precision = obs.get("precision") or {}
             state = dict(obs)
             state.update({
                 "step": int(frame.get("step_id", 0)),
@@ -519,18 +567,43 @@ class TrainingWorker:
                     "acceleration": [_last(getattr(imu, key, [])) for key in ("acc_x", "acc_y", "acc_z")],
                     "angular_velocity": [_last(getattr(imu, key, [])) for key in ("gyro_x", "gyro_y", "gyro_z")],
                     "enabled": bool(getattr(agent.tag, "imu_data_on", False)),
+                    "yaw": filter_extra.get("yaw", 0.0),
+                    "gyro_bias": filter_extra.get("gyro_bias", 0.0),
+                    "zupt_triggered": bool(filter_extra.get("zupt_triggered", False)),
                 },
                 "nlos_info": {
                     "is_los": [bool(los_by_id.get(aid, True)) for aid in anchor_ids],
                     "nlos_count": len(nlos_ids),
                     "nlos_anchor_ids": nlos_ids,
                 },
+                "precision": {
+                    "localization_error": obs_precision.get(
+                        "localization_error", obs.get("localization_error")
+                    ),
+                    "prev_localization_error": obs_precision.get(
+                        "prev_localization_error", obs.get("prev_localization_error")
+                    ),
+                    "pos_cov_trace": obs_precision.get(
+                        "pos_cov_trace", filter_extra.get("pos_cov_trace")
+                    ),
+                },
                 "algorithm": {"name": obs.get("algorithm", self.config.algorithm)},
                 "energy": {
                     "total_power_mW": energy.get("total_power_mW", 0.0),
                     "step_energy_uJ": energy.get("step_energy_uJ", 0.0),
+                    "cumulative_energy_uJ": float(energy.get("cumulative_energy_uJ", 0.0)),
                     "cumulative_energy_J": float(energy.get("cumulative_energy_uJ", 0.0)) / 1e6,
+                    "ref_imu_only_power_mW": float(energy.get("ref_imu_only_power_mW", 0.0)),
+                    "ref_imu_only_cumulative_uJ": float(energy.get("ref_imu_only_cumulative_uJ", 0.0)),
+                    "ref_imu_only_cumulative_J": float(energy.get("ref_imu_only_cumulative_J", 0.0)),
+                    "ref_uwb_imu_power_mW": float(energy.get("ref_uwb_imu_power_mW", 0.0)),
+                    "ref_uwb_imu_cumulative_uJ": float(energy.get("ref_uwb_imu_cumulative_uJ", 0.0)),
+                    "ref_uwb_imu_cumulative_J": float(energy.get("ref_uwb_imu_cumulative_J", 0.0)),
+                    "uwb_window_open": bool(
+                        energy.get("uwb_window_open", filter_extra.get("uwb_window_open", True))
+                    ),
                 },
+                "duty_cycle": merged_dc,
                 "timestamp": obs.get("timestamp", frame.get("sim_time", 0.0)),
             })
             states.append(_jsonable(state))
@@ -616,6 +689,11 @@ class TrainingWorker:
             # back from the log without guessing which action was applied.
             "actions": _jsonable(actions or []),
             "num_anchors": len(self.engine.anchors),
+            "anchors": [
+                {"id": str(a.id), "x": float(a.position.x), "y": float(a.position.y)}
+                for a in self.engine.anchors
+            ],
+            "nlos_zones": _jsonable((self.config.extra or {}).get("nlos_zones", [])),
         }
 
     def run_forever(self, max_steps: Optional[int] = None,

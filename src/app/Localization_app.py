@@ -70,6 +70,7 @@ class LocalizationApp(QMainWindow):
         self.cir_window = None
         self.los_aware_window = None
         self.energy_window = None
+        self.ai_training_window = None
         
         # Energy calculator (shared between panel and window)
         self.energy_calculator = EnergyCalculator()
@@ -1177,10 +1178,33 @@ class LocalizationApp(QMainWindow):
     
     def toggle_ai_data_collection(self):
         """Toggle the independent AI Training Window"""
-        # The AI Training Window was removed; keep the button inert.
-        self.ai_data_btn.blockSignals(True)
-        self.ai_data_btn.setChecked(False)
-        self.ai_data_btn.blockSignals(False)
+        from src.gui.windows.ai_training_window import AITrainingWindow
+
+        if self.ai_training_window is not None and self.ai_training_window.isVisible():
+            self.ai_training_window.close()
+            self.ai_training_window = None
+            self.ai_data_btn.blockSignals(True)
+            self.ai_data_btn.setChecked(False)
+            self.ai_data_btn.blockSignals(False)
+            return
+
+        try:
+            self.ai_training_window = AITrainingWindow(main_app=self)
+            self.ai_training_window.show()
+            self.ai_training_window.raise_()
+            self.ai_training_window.activateWindow()
+            self.ai_data_btn.blockSignals(True)
+            self.ai_data_btn.setChecked(True)
+            self.ai_data_btn.blockSignals(False)
+        except Exception as e:
+            self.ai_data_btn.blockSignals(True)
+            self.ai_data_btn.setChecked(False)
+            self.ai_data_btn.blockSignals(False)
+            QMessageBox.critical(
+                self,
+                "AI Training Window Error",
+                f"Failed to launch AI Training Window:\n{e}",
+            )
 
     def toggle_delete_mode(self):
         """Toggle delete mode for NLOS zones"""

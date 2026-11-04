@@ -48,9 +48,12 @@ class TrainingConfig:
     def __init__(self):
         self.num_anchors: int = 0
         self.num_stacks: int = 1
-        self.input_mode: str = "uwb"  # "imu", "uwb", or "both"
-        self.filter_name: str = "Extended Kalman Filter"
-        self.filter_params: Dict[str, Any] = {}
+        self.input_mode: str = "both"  # "imu", "uwb", or "both"
+        self.filter_name: str = "Duty-Cycled UWB-IMU NA-AEKF v2"
+        self.filter_params: Dict[str, Any] = {
+            "duty_cycle_period": 6.0,
+            "imu_only_percentage": 0.5,
+        }
         self.energy_profile: Dict[str, Any] = {}
 
     def to_dict(self) -> Dict[str, Any]:
@@ -410,26 +413,6 @@ class AITrainingAPI:
         """
         Build the complete enriched observation dictionary for one agent at
         one simulation step. This is the canonical state sent to the RL client.
-
-        Args:
-            agent_id: Index of this agent
-            step: Current simulation step number
-            dt: Simulation time step (seconds)
-            true_pos: Ground truth position [x, y]
-            est_pos: Estimated position [x, y] or None
-            tag: Tag object (for IMU data access)
-            anchors: List of Anchor objects
-            measurements: Dict mapping anchor_id -> measured distance
-            los_conditions: List of booleans per anchor
-            curr_error: Current localization error
-            prev_error: Previous localization error
-            algorithm_name: Name of the active algorithm
-            movement_speed: Tag movement speed
-            movement_pattern: Movement pattern name
-            channel_model: ChannelConditions object (optional, for noise data)
-
-        Returns:
-            Comprehensive state dictionary ready for JSON serialization
         """
         timestamp = step * dt
 
@@ -494,13 +477,9 @@ class AITrainingAPI:
         self._energy_calculator.set_imu_enabled(uses_imu)
         self._energy_calculator.set_uwb_enabled(uses_uwb)
         
-        # Use active_anchor_count if provided, otherwise default to len(anchors)
         num_anchors = active_anchor_count if active_anchor_count is not None else len(anchors)
         self._energy_calculator.set_num_anchors(num_anchors)
 
-        # Energy data for this step — use calculate() for instantaneous snapshot
-        # instead of calculate_step() which accumulates into a shared counter
-        # and cross-contaminates multi-agent energy readings.
         _result = self._energy_calculator.calculate()
         energy_data = {
             "total_power_mW": round(_result.total_power_mW, 4),
@@ -516,76 +495,60 @@ class AITrainingAPI:
         # Duty-cycle metadata from the EKF algorithm's extra_data
         _extra = algo_extra_data or {}
         duty_cycle_info = {
+            "duty_cycle_period": _extra.get("duty_cycle_period", _extra.get("cycle_length", 0.0)),
+            "imu_only_percentage": _extra.get("imu_only_percentage", 0.0),
+            "hybrid_percentage": _extra.get("hybrid_percentage", 1.0),
             "cycle_length": _extra.get("cycle_length", 0.0),
             "active_window": _extra.get("active_window", 0.0),
             "t_imu": _extra.get("t_imu", 0.0),
             "t_uwb": _extra.get("t_uwb", 0.0),
             "uwb_window_open": _extra.get("uwb_window_open", False),
+            "mode": _extra.get("mode", "fusion"),
+            "cycle_phase_time": _extra.get("cycle_phase_time", _extra.get("cycle_time", 0.0)),
             "cycle_time": _extra.get("cycle_time", 0.0),
+            "time_since_uwb": _extra.get("time_since_uwb", 0.0),
+            "pos_cov_trace": _extra.get("pos_cov_trace", None),
             "shadow_imu_position": _extra.get("shadow_imu_position", None),
             "shadow_imu_error": _extra.get("shadow_imu_error", None),
         }
 
-        # Build the complete observation
         state_dict: Dict[str, Any] = {
             "agent_id": agent_id,
             "step": step,
             "timestamp": float(timestamp),
-
-            # Positions
             "tag_position_gt": [float(true_pos[0]), float(true_pos[1]), 0.0],
             "tag_position_estimated": (
                 [float(est_pos[0]), float(est_pos[1])] if est_pos is not None
                 else None
             ),
-            
-            # Root-level legacy compatibility fields
             "localization_error": float(curr_error),
             "prev_localization_error": float(prev_error),
-
-            # Anchors
             "anchor_positions": anchor_positions,
             "anchor_ids": anchor_ids,
-
-            # Measurements
             "measurements": {
                 "source": self._config.input_mode,
                 "uwb_ranges": uwb_ranges,
                 "true_distances": true_distances,
             },
-
-            # IMU
             "imu_data": imu_info,
-
-            # NLOS
             "nlos_info": {
                 "is_los": los_conditions,
                 "nlos_count": nlos_count,
                 "nlos_anchor_ids": nlos_anchor_ids,
             },
-
-            # Algorithm
             "algorithm": {
                 "name": algorithm_name,
                 "available_algorithms": available_algorithms,
                 "filter_params": dict(self._config.filter_params),
             },
-
-            # Precision
             "precision": {
                 "localization_error": float(curr_error),
                 "prev_localization_error": float(prev_error),
                 "gdop": float(gdop) if np.isfinite(gdop) else None,
                 "measurement_noise_stds": noise_stds,
             },
-
-            # Energy
             "energy": energy_data,
-
-            # Duty-cycle state (from EKF algorithm)
             "duty_cycle": duty_cycle_info,
-
-            # Environment config
             "environment": {
                 "dt": float(dt),
                 "movement_speed": float(movement_speed),
@@ -603,103 +566,36 @@ class AITrainingAPI:
     # ================================================================
 
     def set_num_anchors(self, n: int) -> None:
-        """
-        Set the number of anchors for the training environment.
-
-        This modifies the training-local configuration only.
-        The main simulation's anchor count is NOT affected.
-
-        Args:
-            n: Number of anchors (must be >= 3 for localization)
-        """
         if n < 1:
             raise ValueError("Number of anchors must be at least 1")
         self._config.num_anchors = n
-        # Also update the training energy adapter
         self._energy_adapter.update_config(num_anchors=n)
         self._energy_calculator.set_num_anchors(n)
 
     def set_num_stacks(self, n: int) -> None:
-        """
-        Set the number of ranging stacks used for localization.
-
-        More stacks = better ranging accuracy but higher latency and energy use.
-
-        Args:
-            n: Number of stacks (>= 1)
-        """
         if n < 1:
             raise ValueError("Number of stacks must be at least 1")
         self._config.num_stacks = n
 
     def set_input_mode(self, mode: str) -> None:
-        """
-        Set the localization input mode.
-
-        Args:
-            mode: One of:
-                  - "imu"  : IMU-only navigation
-                  - "uwb"  : UWB ranging only
-                  - "both" : Fused IMU + UWB
-
-        Raises:
-            ValueError: If mode is not one of the allowed values
-        """
         allowed = {"imu", "uwb", "both"}
         if mode.lower() not in allowed:
             raise ValueError(f"Input mode must be one of {allowed}, got '{mode}'")
         self._config.input_mode = mode.lower()
-
-        # Update energy adapter to reflect IMU usage
         uses_imu = mode.lower() in ("imu", "both")
-        self._energy_adapter.update_config(
-            imu_enabled=uses_imu,
-        )
+        self._energy_adapter.update_config(imu_enabled=uses_imu)
         self._energy_calculator.set_imu_enabled(uses_imu)
 
     def set_measurement_source(self, source: str) -> None:
-        """
-        Alias for set_input_mode — sets the measurement source.
-
-        Args:
-            source: One of "uwb", "imu", or "both"
-        """
         self.set_input_mode(source)
 
     def set_filter(self, name: str, **params) -> None:
-        """
-        Select and configure the localization filter for training.
-
-        This does NOT change the filter used in the main simulation.
-
-        Args:
-            name: Filter name (e.g., "Extended Kalman Filter",
-                  "Unscented Kalman Filter", "NLOS-Aware AEKF", etc.)
-            **params: Filter-specific parameters (e.g., alpha=0.3, beta=2.0)
-
-        Available filters can be listed with `get_registered_filters()`.
-        """
         self._config.filter_name = name
         self._config.filter_params = dict(params)
 
     def set_energy_profile(self, **kwargs) -> None:
-        """
-        Configure energy profile settings for the training environment.
-
-        Supported parameters:
-            ranging_mode (str): "SS-TWR" or "DS-TWR"
-            uwb_frequency_hz (float): UWB ranging frequency in Hz
-            imu_enabled (bool): Whether IMU sensor is active
-            imu_sample_rate_hz (float): IMU sampling rate
-            battery_capacity_mAh (float): Battery capacity
-            voltage (float): Operating voltage
-
-        Args:
-            **kwargs: Any EnergyConfig field
-        """
         self._config.energy_profile.update(kwargs)
         self._energy_adapter.update_config(**kwargs)
-        # Also update the per-step calculator
         cfg = self._energy_calculator.config
         for key, value in kwargs.items():
             if hasattr(cfg, key):
@@ -710,13 +606,6 @@ class AITrainingAPI:
     # ================================================================
 
     def get_full_state(self) -> Dict[str, Any]:
-        """
-        Get a complete snapshot of the training API state.
-        Useful for debugging and serialization.
-
-        Returns:
-            Dictionary with training config, latest data, and energy info
-        """
         return {
             "config": self.get_training_config(),
             "latest_data": {
@@ -730,6 +619,70 @@ class AITrainingAPI:
             "available_filters": self.get_registered_filters(),
             "available_algorithms": self.get_available_algorithms(),
         }
+
+    def capture_snapshot(self) -> Dict[str, Any]:
+        """
+        Capture a Qt-free deep snapshot of the main simulation's map and parameters
+        (anchors, static & moving NLOS zones, channel conditions, energy config,
+        movement pattern, speed, target point, planned path, and dt).
+
+        The returned dictionary is isolated from the main window and safe to serialize
+        into a :class:`src.api.ai_training_engine.TrainingConfig`.
+        """
+        from src.api.map_snapshot import extract_snapshot_from_app
+        return extract_snapshot_from_app(self._sim)
+
+    def create_engine_config(
+        self,
+        snapshot: Optional[Dict[str, Any]] = None,
+        **overrides,
+    ) -> Any:
+        """
+        Build an :class:`src.api.ai_training_engine.TrainingConfig` pre-populated
+        with a deep snapshot of the main window's map and parameters, defaulting
+        to ``"Duty-Cycled UWB-IMU NA-AEKF v2"``.
+        """
+        from src.api.ai_training_engine import TrainingConfig as EngineTrainingConfig
+
+        snap = snapshot if isinstance(snapshot, dict) and snapshot else self.capture_snapshot()
+        snap_extra = dict(snap.get("extra") or {})
+
+        extra = {
+            **snap_extra,
+            "anchors": snap.get("anchors", snap_extra.get("anchors", [])),
+            "nlos_zones": snap.get("nlos_zones", snap_extra.get("nlos_zones", [])),
+            "channel_config": snap.get("channel_config", snap_extra.get("channel_config", {})),
+            "channel": snap.get("channel", snap_extra.get("channel", {})),
+            "uwb_ui_summary": snap.get("uwb_ui_summary", snap_extra.get("uwb_ui_summary", {})),
+            "energy_config": snap.get("energy_config", snap_extra.get("energy_config", {})),
+            "energy": snap.get("energy", snap_extra.get("energy", {})),
+            "target_point": snap.get("target_point", snap_extra.get("target_point", [0.0, 0.0])),
+            "initial_position": snap.get("initial_position", snap_extra.get("initial_position", [0.0, 0.0])),
+            "planned_path": snap.get("planned_path", snap_extra.get("planned_path", [])),
+        }
+        if "extra" in overrides and isinstance(overrides["extra"], dict):
+            extra.update(overrides.pop("extra"))
+
+        start_pos = snap.get(
+            "start_position", snap.get("initial_position", [0.0, 0.0])
+        )
+        if not isinstance(start_pos, (list, tuple)) or len(start_pos) < 2:
+            start_pos = [0.0, 0.0]
+
+        params = {
+            "num_agents": 1,
+            "dt": float(snap.get("dt", 0.005)),
+            "algorithm": "Duty-Cycled UWB-IMU NA-AEKF v2",
+            "movement_pattern": str(snap.get("movement_pattern", "Circular")),
+            "movement_speed": float(snap.get("movement_speed", 1.0)),
+            "measurement_source": "both",
+            "start_position": (float(start_pos[0]), float(start_pos[1])),
+            "imu_data_on": bool(snap.get("imu_data_on", True)),
+            "exact_trajectory_mode": bool(snap.get("exact_trajectory_mode", False)),
+            "extra": extra,
+        }
+        params.update(overrides)
+        return EngineTrainingConfig(**params)
 
     def __repr__(self) -> str:
         return (

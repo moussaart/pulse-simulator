@@ -82,6 +82,18 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
         self._dr = ImuspeeddeadreckoningalgorithmAlgorithm()
         self._dr.initialize()
 
+        # Dynamic RL-controllable duty-cycle schedule state
+        self._duty_cycle_period: float = float(self.DUTY_CYCLE_PERIOD)
+        self._imu_only_percentage: float = float(self.IMU_ONLY_PORCENTAGE)
+        self._imu_only_duration: float = self._duty_cycle_period * self._imu_only_percentage
+        self._hybrid_duration: float = self._duty_cycle_period * (1.0 - self._imu_only_percentage)
+        self._t_imu: float = self._imu_only_duration
+        self._t_uwb: float = self._hybrid_duration
+        self._cycle_length: float = self._duty_cycle_period
+        self._active_window: float = self._hybrid_duration
+        self._cycle_phase_time: float = 0.0
+        self._time_since_uwb: float = 0.0
+
         # Phase-transition tracking
         self._prev_uwb_enabled: bool = True   # assume we start in fusion
 
@@ -99,6 +111,84 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
         self._dr_Q:           np.ndarray | None = None
         self._dr_R:           np.ndarray | None = None
         self._dr_initialized: bool = False
+
+    def set_duty_cycle_params(
+        self,
+        duty_cycle_period: float,
+        imu_only_percentage: float,
+        reset_phase: bool = False,
+    ) -> None:
+        """
+        Dynamically update DUTY_CYCLE_PERIOD and IMU_ONLY_PORCENTAGE from an RL agent.
+        """
+        period = max(float(duty_cycle_period), 1e-6)
+        imu_pct = float(np.clip(imu_only_percentage, 0.0, 1.0))
+        hybrid_pct = 1.0 - imu_pct
+        imu_dur = period * imu_pct
+        hybrid_dur = period * hybrid_pct
+
+        self.DUTY_CYCLE_PERIOD = period
+        self.IMU_ONLY_PORCENTAGE = imu_pct
+        self.HYBRID_PORCENTAGE = hybrid_pct
+        self.IMU_ONLY_DURATION = imu_dur
+        self.HYBRID_DURATION = hybrid_dur
+
+        self._duty_cycle_period = period
+        self._imu_only_percentage = imu_pct
+        self._imu_only_duration = imu_dur
+        self._hybrid_duration = hybrid_dur
+        self._t_imu = imu_dur
+        self._t_uwb = hybrid_dur
+        self._cycle_length = period
+        self._active_window = hybrid_dur
+
+        if reset_phase:
+            self._cycle_phase_time = 0.0
+        elif self._cycle_phase_time >= period:
+            self._cycle_phase_time = self._cycle_phase_time % period
+
+    def set_duty_cycle(
+        self,
+        cycle_length: float,
+        active_window: float,
+        reset_phase: bool = False,
+    ) -> None:
+        """
+        Dynamically override the duty cycle parameters from an RL agent,
+        keeping DUTY_CYCLE_PERIOD and IMU_ONLY_PORCENTAGE synchronized.
+        """
+        period = max(float(cycle_length), 1e-6)
+        active = float(np.clip(active_window, 0.0, period))
+        imu_pct = float(np.clip((period - active) / period, 0.0, 1.0))
+        self.set_duty_cycle_params(period, imu_pct, reset_phase=reset_phase)
+
+    def _uwb_active_this_tick(self, dt: float) -> bool:
+        """
+        Advance the local duty-cycle clock and decide whether UWB is enabled
+        for the current tick without global-clock modulo jumps.
+        First IMU_ONLY_DURATION seconds of each DUTY_CYCLE_PERIOD cycle -> IMU-only;
+        remainder -> hybrid (fusion).
+        """
+        dt_val = float(dt)
+        self._elapsed_time += dt_val
+        self._cycle_phase_time += dt_val
+
+        period = max(self._duty_cycle_period, 1e-6)
+        if self._cycle_phase_time >= period:
+            self._cycle_phase_time = self._cycle_phase_time % period
+
+        if self._imu_only_percentage <= 0.0:
+            uwb_active = True
+        elif self._imu_only_percentage >= 1.0:
+            uwb_active = False
+        else:
+            uwb_active = self._cycle_phase_time >= self._imu_only_duration
+
+        if uwb_active:
+            self._time_since_uwb = 0.0
+        else:
+            self._time_since_uwb += dt_val
+        return uwb_active
 
     # ------------------------------------------------------------------ #
     #  Main update                                                        #
@@ -261,6 +351,11 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
         Returns an AlgorithmOutput compatible with the EKF state layout
         (8-vector) so the simulator's state management stays consistent.
         """
+        # Safety guard if DR started before a fusion state was ever saved
+        if self._saved_fusion_state is None:
+            self._save_fusion_state(state, covariance, Q, R)
+            self._reinit_dead_reckoning(state, input_data.tag)
+
         # Build an AlgorithmInput for the DR algorithm
         dr_params = (input_data.params or {}).copy()
         dr_params.setdefault("zupt_window", self.DR_ZUPT_WINDOW)
@@ -302,6 +397,10 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
         full_state[6] = float(self._dr._yaw)      # yaw from DR
         full_state[7] = float(self._dr._gyro_bias) # gyro bias from DR
 
+        base_cov_trace = float(self._saved_fusion_cov[0, 0] + self._saved_fusion_cov[1, 1])
+        dr_cov_trace = float(self._dr_cov[0, 0] + self._dr_cov[1, 1]) if self._dr_cov is not None else 0.0
+        pos_cov_trace = base_cov_trace + dr_cov_trace + 0.5 * self._time_since_uwb
+
         # Return with EKF-compatible shape but DR-driven position
         return AlgorithmOutput(
             position=dr_out.position,
@@ -316,8 +415,14 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
                 "yaw": float(self._dr._yaw),
                 "gyro_bias": float(self._dr._gyro_bias),
                 "uwb_window_open": uwb_enabled,
-                "t_imu": float(self._cycle_length),
+                "t_imu": float(self._imu_only_duration),
                 "t_uwb": float(self._active_window),
+                "duty_cycle_period": float(self._duty_cycle_period),
+                "imu_only_percentage": float(self._imu_only_percentage),
+                "hybrid_percentage": float(1.0 - self._imu_only_percentage),
+                "cycle_phase_time": float(self._cycle_phase_time),
+                "time_since_uwb": float(self._time_since_uwb),
+                "pos_cov_trace": float(pos_cov_trace),
                 "mode": "dead_reckoning",
             },
         )
@@ -390,6 +495,7 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
         P = self._repair_covariance(P)
 
         full_state = self._pack_state(state, yaw, gyro_bias)
+        pos_cov_trace = float(P[0, 0] + P[1, 1])
 
         return AlgorithmOutput(
             position=(float(state[0]), float(state[1])),
@@ -403,8 +509,14 @@ class DutyCycleUwbImuFusionNaAekf2Algorithm(DutyCycleUwbImuFusionNaAekfAlgorithm
                 "yaw": float(yaw),
                 "gyro_bias": float(gyro_bias),
                 "uwb_window_open": uwb_enabled,
-                "t_imu": float(self._cycle_length),
+                "t_imu": float(self._imu_only_duration),
                 "t_uwb": float(self._active_window),
+                "duty_cycle_period": float(self._duty_cycle_period),
+                "imu_only_percentage": float(self._imu_only_percentage),
+                "hybrid_percentage": float(1.0 - self._imu_only_percentage),
+                "cycle_phase_time": float(self._cycle_phase_time),
+                "time_since_uwb": float(self._time_since_uwb),
+                "pos_cov_trace": float(pos_cov_trace),
                 "mode": "fusion",
             },
         )

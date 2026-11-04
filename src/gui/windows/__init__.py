@@ -8,6 +8,7 @@ from .imu_window import IMUWindow
 from src.core.uwb.imu import IMUData
 from .nlos_config_window import NLOSConfigWindow, NLOSConfigManager
 from .energy_window import EnergyWindow
+from .ai_training_window import AITrainingWindow
 
 # - filter_selection_dialog
 # - Nlos_aware_params_window
@@ -20,5 +21,5 @@ __all__ = [
     'NLOSConfigWindow',
     'NLOSConfigManager',
     'EnergyWindow',
+    'AITrainingWindow',
 ]
-

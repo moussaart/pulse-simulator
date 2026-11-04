@@ -193,12 +193,28 @@ class TrainingAgentSim:
         self.anchors = list(anchors)
         self.exact_mode = bool(config.exact_trajectory_mode)
 
-        if channel is None:
+        from src.api.map_snapshot import (
+            build_channel_from_data,
+            build_energy_config_from_data,
+            clone_channel_conditions,
+            serialize_channel_conditions,
+            serialize_nlos_zones_list,
+        )
+
+        extra = config.extra or {}
+        if channel is not None:
+            self._channel_seed_data = serialize_channel_conditions(channel)
+            self._nlos_seed_data = serialize_nlos_zones_list(channel)
+            self.channel = channel
+        elif extra.get("channel_config") or extra.get("channel") or extra.get("nlos_zones"):
+            self._channel_seed_data = extra.get("channel_config") or extra.get("channel")
+            self._nlos_seed_data = extra.get("nlos_zones")
+            self.channel = build_channel_from_data(self._channel_seed_data, self._nlos_seed_data)
+        else:
             from src.core.uwb.channel_model import ChannelConditions
-            channel = ChannelConditions()
-        # Each agent owns its channel: a shared one would let one agent's
-        # per-link channel preparation leak into the next agent's ranging.
-        self.channel = channel
+            self._channel_seed_data = None
+            self._nlos_seed_data = None
+            self.channel = ChannelConditions()
 
         self.tag = Tag(Position(float(config.start_position[0]), float(config.start_position[1])))
         self.tag.imu_data_on = bool(config.imu_data_on)
@@ -216,7 +232,26 @@ class TrainingAgentSim:
         self.R: Optional[np.ndarray] = None
         self.initialized = False
 
-        self.energy = EnergyCalculator()
+        if extra.get("energy_config") or extra.get("energy"):
+            self.energy = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=config.dt
+                )
+            )
+            self.energy_ref_imu_only = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=config.dt
+                )
+            )
+            self.energy_ref_uwb_imu = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=config.dt
+                )
+            )
+        else:
+            self.energy = EnergyCalculator()
+            self.energy_ref_imu_only = EnergyCalculator()
+            self.energy_ref_uwb_imu = EnergyCalculator()
         self.extra_data: Dict[str, Any] = {}
         self.curr_error = 0.0
         self.prev_error = 0.0
@@ -227,8 +262,13 @@ class TrainingAgentSim:
         self.consecutive_failures = 0
 
     def reset(self) -> None:
+        from src.api.map_snapshot import build_channel_from_data, build_energy_config_from_data
         from src.core.uwb.channel_model import ChannelConditions
-        self.channel = ChannelConditions()
+
+        if self._channel_seed_data is not None or self._nlos_seed_data is not None:
+            self.channel = build_channel_from_data(self._channel_seed_data, self._nlos_seed_data)
+        else:
+            self.channel = ChannelConditions()
         self.tag = Tag(Position(*self.config.start_position))
         self.tag.imu_data_on = bool(self.config.imu_data_on)
         self.sim_time = 0.0
@@ -239,7 +279,27 @@ class TrainingAgentSim:
         self.Q = None
         self.R = None
         self.initialized = False
-        self.energy = EnergyCalculator()
+        extra = self.config.extra or {}
+        if extra.get("energy_config") or extra.get("energy"):
+            self.energy = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=self.config.dt
+                )
+            )
+            self.energy_ref_imu_only = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=self.config.dt
+                )
+            )
+            self.energy_ref_uwb_imu = EnergyCalculator(
+                build_energy_config_from_data(
+                    extra.get("energy_config") or extra.get("energy"), dt=self.config.dt
+                )
+            )
+        else:
+            self.energy = EnergyCalculator()
+            self.energy_ref_imu_only = EnergyCalculator()
+            self.energy_ref_uwb_imu = EnergyCalculator()
         self.extra_data = {}
         self.curr_error = 0.0
         self.prev_error = 0.0
@@ -252,13 +312,18 @@ class TrainingAgentSim:
     def advance_motion(self) -> None:
         """Main-loop order: bump the clock, then move; IMU is refreshed inside."""
         self.sim_time += self.config.dt
+        target_pt = (self.config.extra or {}).get("target_point", (0.0, 0.0))
+        if isinstance(target_pt, (list, tuple)) and len(target_pt) >= 2:
+            pt = (float(target_pt[0]), float(target_pt[1]))
+        else:
+            pt = (0.0, 0.0)
         MotionController.update_tag_position(
             tag=self.tag,
             movement_pattern=self.config.movement_pattern,
             movement_speed=self.config.movement_speed,
             t=self.sim_time,
             frequence=1.0 / self.config.dt if self.config.dt > 0 else 200.0,
-            point=(0.0, 0.0),
+            point=pt,
             exact_mode=self.exact_mode,
             dt=self.config.dt,
         )
@@ -280,12 +345,21 @@ class AITrainingEngine:
         self.default_algorithm = self.resolve_algorithm(config.algorithm)
 
         # Each agent gets its own channel model so the N agents stay independent;
-        # `channel_conditions` is only the factory seed for agent 0, kept for
-        # callers that want to share one explicitly.
+        # `channel_conditions` is the factory seed for agent 0, and cloned for
+        # agents 1..N-1 when supplied explicitly.
+        from src.api.map_snapshot import clone_channel_conditions
         seed = channel_conditions
         self.agents = [
-            TrainingAgentSim(i, config, self.anchors,
-                             channel=(seed if (i == 0 and seed is not None) else None))
+            TrainingAgentSim(
+                i,
+                config,
+                self.anchors,
+                channel=(
+                    seed
+                    if (i == 0 and seed is not None)
+                    else (clone_channel_conditions(seed) if seed is not None else None)
+                ),
+            )
             for i in range(max(1, int(config.num_agents)))
         ]
         self._MAX_CONSECUTIVE_FAILURES = 10
@@ -586,10 +660,17 @@ class AITrainingEngine:
 
         if instance is not None:
             duty = action.get("duty_cycle")
-            if duty is not None and hasattr(instance, "set_duty_cycle"):
-                instance.set_duty_cycle(
-                    cycle_length=duty["cycle_length"], active_window=duty["active_window"]
-                )
+            if duty is not None:
+                if "duty_cycle_period" in duty and hasattr(instance, "set_duty_cycle_params"):
+                    instance.set_duty_cycle_params(
+                        duty_cycle_period=duty["duty_cycle_period"],
+                        imu_only_percentage=duty["imu_only_percentage"],
+                        reset_phase=bool(duty.get("reset_phase", False)),
+                    )
+                elif hasattr(instance, "set_duty_cycle"):
+                    instance.set_duty_cycle(
+                        cycle_length=duty["cycle_length"], active_window=duty["active_window"]
+                    )
             output = instance.update(AlgorithmInput(
                 measurements=measurements,
                 anchors=anchors,
@@ -636,8 +717,9 @@ class AITrainingEngine:
     def _account_energy(self, agent: "TrainingAgentSim", action: Dict[str, Any], step_id: int
                         ) -> Dict[str, Any]:
         source = action["measurement_source"].lower()
+        n_anchors = len(action["_anchor_ids"])
         calc = agent.energy
-        calc.set_num_anchors(len(action["_anchor_ids"]))
+        calc.set_num_anchors(n_anchors)
         calc.set_imu_enabled(source in ("imu", "both"))
         if "uwb_window_open" in agent.extra_data:
             calc.set_uwb_enabled(bool(agent.extra_data["uwb_window_open"]))
@@ -645,13 +727,36 @@ class AITrainingEngine:
             calc.set_uwb_enabled(source in ("uwb", "both"))
         result = calc.calculate_step(self.config.dt)
         step_uJ = float(calc.cumulative_energy_uJ)
+
+        # Reference 1: IMU-Only Always (UWB off, IMU on)
+        ref_imu = agent.energy_ref_imu_only
+        ref_imu.set_num_anchors(n_anchors)
+        ref_imu.set_imu_enabled(True)
+        ref_imu.set_uwb_enabled(False)
+        res_ref_imu = ref_imu.calculate_step(self.config.dt)
+        ref_imu_cum_uJ = float(ref_imu.cumulative_energy_uJ)
+
+        # Reference 2: UWB+IMU Always (UWB on across all anchors, IMU on)
+        ref_uwb = agent.energy_ref_uwb_imu
+        ref_uwb.set_num_anchors(len(self.anchors))
+        ref_uwb.set_imu_enabled(True)
+        ref_uwb.set_uwb_enabled(True)
+        res_ref_uwb = ref_uwb.calculate_step(self.config.dt)
+        ref_uwb_cum_uJ = float(ref_uwb.cumulative_energy_uJ)
+
         return {
             "source_step_id": step_id,
-            "num_anchors": len(action["_anchor_ids"]),
+            "num_anchors": n_anchors,
             "total_power_mW": float(result.total_power_mW),
             "step_energy_uJ": float(result.total_power_mW * self.config.dt * 1000.0),
             "cumulative_energy_uJ": step_uJ,
             "cumulative_energy_J": step_uJ * 1e-6,
+            "ref_imu_only_power_mW": float(res_ref_imu.total_power_mW),
+            "ref_imu_only_cumulative_uJ": ref_imu_cum_uJ,
+            "ref_imu_only_cumulative_J": ref_imu_cum_uJ * 1e-6,
+            "ref_uwb_imu_power_mW": float(res_ref_uwb.total_power_mW),
+            "ref_uwb_imu_cumulative_uJ": ref_uwb_cum_uJ,
+            "ref_uwb_imu_cumulative_J": ref_uwb_cum_uJ * 1e-6,
             "uwb_window_open": bool(agent.extra_data.get("uwb_window_open", source in ("uwb", "both"))),
         }
 
@@ -669,22 +774,44 @@ class AITrainingEngine:
         algo_name = self.resolve_algorithm(action.get("filter"))
         source = str(action.get("measurement_source") or self.config.measurement_source)
 
-        raw = action.get("anchors", [])
+        raw = action.get("anchors", None)
         if raw is None:
-            raw = []
-        elif not isinstance(raw, (list, tuple)):
-            raw = [raw]
-        indices: List[int] = []
-        for value in raw:
-            try:
-                idx = int(value)
-            except (TypeError, ValueError):
-                continue
-            if 0 <= idx < n:
-                indices.append(idx)
+            indices = list(range(n))
+        else:
+            if not isinstance(raw, (list, tuple)):
+                raw = [raw]
+            indices = []
+            for value in raw:
+                try:
+                    idx = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < n:
+                    indices.append(idx)
 
         duty = None
-        if action.get("t_imu") is not None or action.get("t_uwb") is not None:
+        if action.get("duty_cycle_period") is not None or action.get("imu_only_percentage") is not None:
+            extra_cfg = self.config.extra or {}
+            raw_period = action.get("duty_cycle_period")
+            raw_pct = action.get("imu_only_percentage")
+            period = float(raw_period if raw_period is not None else extra_cfg.get("default_duty_cycle_period", 6.0))
+            imu_pct = float(raw_pct if raw_pct is not None else extra_cfg.get("default_imu_only_percentage", 0.5))
+            if period <= 0.0 or imu_pct < 0.0 or imu_pct > 1.0:
+                raise ValueError(
+                    f"invalid duty cycle parameters duty_cycle_period={period} imu_only_percentage={imu_pct}"
+                )
+            t_imu = period * imu_pct
+            t_uwb = period * (1.0 - imu_pct)
+            duty = {
+                "duty_cycle_period": period,
+                "imu_only_percentage": imu_pct,
+                "t_imu": t_imu,
+                "t_uwb": t_uwb,
+                "cycle_length": period,
+                "active_window": t_uwb,
+                "reset_phase": bool(action.get("reset_phase", False)),
+            }
+        elif action.get("t_imu") is not None or action.get("t_uwb") is not None:
             t_imu = float(action.get("t_imu") or 0.0)
             t_uwb = float(action.get("t_uwb") or 0.0)
             if t_imu < 0 or t_uwb < 0:
@@ -773,6 +900,28 @@ class AITrainingEngine:
             # 6. energy, recorded exactly once and carried on the step record
             energy = self._account_energy(agent, action, step_id)
 
+            f_extra = dict(agent.extra_data or {})
+            pos_cov_trace = f_extra.get("pos_cov_trace")
+            if pos_cov_trace is None and agent.covariance is not None and agent.covariance.shape[0] >= 2:
+                pos_cov_trace = float(agent.covariance[0, 0] + agent.covariance[1, 1])
+
+            imu_obj = getattr(agent.tag, "imu_data", None)
+            def _last_imu(key: str) -> float:
+                try:
+                    vals = getattr(imu_obj, key, ())
+                    return float(vals[-1]) if len(vals) > 0 else 0.0
+                except Exception:
+                    return 0.0
+
+            imu_snapshot = {
+                "acceleration": [_last_imu("acc_x"), _last_imu("acc_y"), _last_imu("acc_z")],
+                "angular_velocity": [_last_imu("gyro_x"), _last_imu("gyro_y"), _last_imu("gyro_z")],
+                "enabled": bool(getattr(agent.tag, "imu_data_on", False)),
+                "yaw": float(f_extra.get("yaw", 0.0) or 0.0),
+                "gyro_bias": float(f_extra.get("gyro_bias", 0.0) or 0.0),
+                "zupt_triggered": bool(f_extra.get("zupt_triggered", False)),
+            }
+
             observation = {
                 "agent_id": agent.agent_id,
                 "step_id": step_id,
@@ -784,20 +933,31 @@ class AITrainingEngine:
                 "measurements": {r["anchor_id"]: r["distance"] for r in records},
                 "true_distances": {r["anchor_id"]: r["true_distance"] for r in records},
                 "los": {r["anchor_id"]: bool(r["is_los"]) for r in records},
+                "imu_data": imu_snapshot,
                 "selected_anchors": list(action["anchors"]),
                 "algorithm": action["filter"],
                 "measurement_source": action["measurement_source"],
                 "precision": {
                     "localization_error": error,
                     "prev_localization_error": agent.prev_error,
+                    "pos_cov_trace": float(pos_cov_trace) if pos_cov_trace is not None else 0.0,
                 },
                 "energy": {
                     "total_power_mW": energy["total_power_mW"],
                     "step_energy_uJ": energy["step_energy_uJ"],
                     "cumulative_energy_uJ": energy["cumulative_energy_uJ"],
+                    "cumulative_energy_J": energy["cumulative_energy_J"],
+                    "ref_imu_only_power_mW": energy["ref_imu_only_power_mW"],
+                    "ref_imu_only_cumulative_uJ": energy["ref_imu_only_cumulative_uJ"],
+                    "ref_imu_only_cumulative_J": energy["ref_imu_only_cumulative_J"],
+                    "ref_uwb_imu_power_mW": energy["ref_uwb_imu_power_mW"],
+                    "ref_uwb_imu_cumulative_uJ": energy["ref_uwb_imu_cumulative_uJ"],
+                    "ref_uwb_imu_cumulative_J": energy["ref_uwb_imu_cumulative_J"],
+                    "uwb_window_open": energy["uwb_window_open"],
                     "step_id": step_id,
                 },
                 "duty_cycle": action["duty_cycle"],
+                "filter_extra": f_extra,
                 "environment": {
                     "dt": self.config.dt,
                     "movement_speed": self.config.movement_speed,
@@ -826,13 +986,16 @@ class AITrainingEngine:
                 "valid": True,
                 "observation": observation,
                 "measurements": records,
+                "imu_data": imu_snapshot,
                 "estimate": estimate,
+                "estimated_position": estimate,
                 "true_position": true_pos,
                 "error": error,
                 "energy": energy,
                 "metrics": metrics,
                 "algorithm_input_summary": summary,
                 "duty_cycle": action["duty_cycle"],
+                "filter_extra": f_extra,
             })
 
         self.step_index = step_id + 1

@@ -19,10 +19,10 @@ class FileManager:
     def save_map_config(self):
         """Save current map configuration to file"""
         # Create configuration dictionary with null-safe widget access
-        algorithm = 'Trilateration'
-        movement_pattern = 'Circular'
-        movement_speed = 1.0
-        timestep_ms = 5
+        algorithm = getattr(self.parent, 'algorithm', 'Trilateration') or 'Trilateration'
+        movement_pattern = getattr(self.parent, 'movement_pattern', 'Circular') or 'Circular'
+        movement_speed = float(getattr(self.parent, 'movement_speed', 1.0) or 1.0)
+        timestep_ms = int(round(float(getattr(self.parent, 'dt', 0.005) or 0.005) * 1000))
         
         try:
             if self.parent.algo_combo:
@@ -130,7 +130,6 @@ class FileManager:
                 
                 # Clear current configuration
                 self.parent.anchors.clear()
-                self.parent.anchors.clear()
                 self.parent.channel_conditions.nlos_zones.clear()
                 self.parent.channel_conditions.moving_nlos_zones.clear()
                 self.parent.nlos_manager.zone_colors.clear()
@@ -148,26 +147,32 @@ class FileManager:
                 if hasattr(self.parent, 'tag') and 'imu_data_on' in tag_config:
                     self.parent.tag.imu_data_on = bool(tag_config['imu_data_on'])
                  
-                # Load other settings (null-safe widget access)
+                # Load other settings (null-safe widget access AND direct state update)
                 algorithm_config = config.get('algorithm_config', {})
                 if 'name' in algorithm_config and 'uses_imu' in algorithm_config:
                     overrides = getattr(self.parent, 'algorithm_imu_overrides', {})
                     overrides[algorithm_config['name']] = bool(algorithm_config['uses_imu'])
                     self.parent.algorithm_imu_overrides = overrides
 
+                if 'algorithm' in config:
+                    self.parent.update_algorithm(config['algorithm'])
                 try:
                     if self.parent.algo_combo:
                         self.parent.algo_combo.setCurrentText(config['algorithm'])
                 except RuntimeError:
                     pass
                 
+                if 'movement_pattern' in config:
+                    self.parent.update_movement_pattern(config['movement_pattern'])
                 try:
                     if self.parent.pattern_combo:
                         self.parent.pattern_combo.setCurrentText(config['movement_pattern'])
                 except RuntimeError:
                     pass
                 
-                # Convert speed from m/s to slider value
+                # Convert speed from m/s to slider value and update state directly
+                if 'movement_speed' in config:
+                    self.parent.movement_speed = float(config['movement_speed'])
                 try:
                     if self.parent.speed_slider:
                         speed_slider_value = int(config['movement_speed'] * 10)
@@ -186,48 +191,79 @@ class FileManager:
                         self.parent.distance_plots_window = None
                 
                 if 'timestep_ms' in config:
+                    self.parent.dt = float(config['timestep_ms']) / 1000.0
                     try:
                         if self.parent.timestep_slider:
                             self.parent.timestep_slider.setValue(config['timestep_ms'])
                     except RuntimeError:
                         pass
                 else:
+                    self.parent.dt = 0.005
                     try:
                         if self.parent.timestep_slider:
                             self.parent.timestep_slider.setValue(5)
                     except RuntimeError:
                         pass
                 
-                # Load UWB configuration if present
+                # Load UWB configuration if present (apply to both channel_conditions and widgets)
                 uwb_config = config.get('uwb_config', {})
                 if uwb_config:
                     try:
-                        if 'channel' in uwb_config and getattr(self.parent, 'channel_combo', None):
-                            self.parent.channel_combo.setCurrentText(uwb_config['channel'])
-                        if 'environment' in uwb_config and getattr(self.parent, 'environment_combo', None):
-                            self.parent.environment_combo.setCurrentText(uwb_config['environment'])
-                        if 'noise_model' in uwb_config and getattr(self.parent, 'noise_model_combo', None):
-                            self.parent.noise_model_combo.setCurrentText(uwb_config['noise_model'])
-                        if 'tx_gain' in uwb_config and getattr(self.parent, 'tx_gain_spin', None):
-                            self.parent.tx_gain_spin.setValue(uwb_config['tx_gain'])
-                        if 'rx_gain' in uwb_config and getattr(self.parent, 'rx_gain_spin', None):
-                            self.parent.rx_gain_spin.setValue(uwb_config['rx_gain'])
-                        if 'noise_figure' in uwb_config and getattr(self.parent, 'noise_spin', None):
-                            self.parent.noise_spin.setValue(uwb_config['noise_figure'])
-                        if 'los_path_loss' in uwb_config and getattr(self.parent, 'los_pl_spin', None):
-                            self.parent.los_pl_spin.setValue(uwb_config['los_path_loss'])
-                        if 'los_shadowing' in uwb_config and getattr(self.parent, 'los_shadow_spin', None):
-                            self.parent.los_shadow_spin.setValue(uwb_config['los_shadowing'])
-                        if 'freq_decay' in uwb_config and getattr(self.parent, 'freq_decay_spin', None):
-                            self.parent.freq_decay_spin.setValue(uwb_config['freq_decay'])
-                        if 'cluster_decay' in uwb_config and getattr(self.parent, 'cluster_decay_spin', None):
-                            self.parent.cluster_decay_spin.setValue(uwb_config['cluster_decay'])
-                        if 'ray_decay' in uwb_config and getattr(self.parent, 'ray_decay_spin', None):
-                            self.parent.ray_decay_spin.setValue(uwb_config['ray_decay'])
-                        if 'toa_threshold' in uwb_config and getattr(self.parent, 'toa_threshold_spin', None):
-                            self.parent.toa_threshold_spin.setValue(uwb_config['toa_threshold'])
-                        if 'fixed_noise' in uwb_config and getattr(self.parent, 'fixed_noise_spin', None):
-                            self.parent.fixed_noise_spin.setValue(uwb_config['fixed_noise'])
+                        if 'channel' in uwb_config:
+                            ch_text = str(uwb_config['channel'])
+                            ch_num = ''.join(ch for ch in ch_text.split('(')[0] if ch.isdigit())
+                            if ch_num:
+                                self.parent.on_channel_changed(int(ch_num))
+                            if getattr(self.parent, 'channel_combo', None):
+                                self.parent.channel_combo.setCurrentText(ch_text)
+                        if 'environment' in uwb_config:
+                            self.parent.on_environment_changed(str(uwb_config['environment']))
+                            if getattr(self.parent, 'environment_combo', None):
+                                self.parent.environment_combo.setCurrentText(uwb_config['environment'])
+                        if 'noise_model' in uwb_config:
+                            self.parent.on_noise_model_changed(str(uwb_config['noise_model']))
+                            if getattr(self.parent, 'noise_model_combo', None):
+                                self.parent.noise_model_combo.setCurrentText(uwb_config['noise_model'])
+                        if 'tx_gain' in uwb_config:
+                            self.parent.on_tx_gain_changed(float(uwb_config['tx_gain']))
+                            if getattr(self.parent, 'tx_gain_spin', None):
+                                self.parent.tx_gain_spin.setValue(uwb_config['tx_gain'])
+                        if 'rx_gain' in uwb_config:
+                            self.parent.on_rx_gain_changed(float(uwb_config['rx_gain']))
+                            if getattr(self.parent, 'rx_gain_spin', None):
+                                self.parent.rx_gain_spin.setValue(uwb_config['rx_gain'])
+                        if 'noise_figure' in uwb_config:
+                            self.parent.on_noise_figure_changed(float(uwb_config['noise_figure']))
+                            if getattr(self.parent, 'noise_spin', None):
+                                self.parent.noise_spin.setValue(uwb_config['noise_figure'])
+                        if 'los_path_loss' in uwb_config:
+                            self.parent.on_path_loss_changed(float(uwb_config['los_path_loss']))
+                            if getattr(self.parent, 'los_pl_spin', None):
+                                self.parent.los_pl_spin.setValue(uwb_config['los_path_loss'])
+                        if 'los_shadowing' in uwb_config:
+                            self.parent.on_shadow_std_changed(float(uwb_config['los_shadowing']))
+                            if getattr(self.parent, 'los_shadow_spin', None):
+                                self.parent.los_shadow_spin.setValue(uwb_config['los_shadowing'])
+                        if 'freq_decay' in uwb_config:
+                            self.parent.on_freq_decay_changed(float(uwb_config['freq_decay']))
+                            if getattr(self.parent, 'freq_decay_spin', None):
+                                self.parent.freq_decay_spin.setValue(uwb_config['freq_decay'])
+                        if 'cluster_decay' in uwb_config:
+                            self.parent.on_cluster_decay_changed(float(uwb_config['cluster_decay']))
+                            if getattr(self.parent, 'cluster_decay_spin', None):
+                                self.parent.cluster_decay_spin.setValue(uwb_config['cluster_decay'])
+                        if 'ray_decay' in uwb_config:
+                            self.parent.on_ray_decay_changed(float(uwb_config['ray_decay']))
+                            if getattr(self.parent, 'ray_decay_spin', None):
+                                self.parent.ray_decay_spin.setValue(uwb_config['ray_decay'])
+                        if 'toa_threshold' in uwb_config:
+                            self.parent.on_toa_threshold_changed(float(uwb_config['toa_threshold']))
+                            if getattr(self.parent, 'toa_threshold_spin', None):
+                                self.parent.toa_threshold_spin.setValue(uwb_config['toa_threshold'])
+                        if 'fixed_noise' in uwb_config:
+                            self.parent.on_fixed_noise_changed(float(uwb_config['fixed_noise']))
+                            if getattr(self.parent, 'fixed_noise_spin', None):
+                                self.parent.fixed_noise_spin.setValue(uwb_config['fixed_noise'])
                     except Exception as e:
                         print(f"Error restoring UWB config: {e}")
                     
@@ -414,7 +450,6 @@ class FileManager:
         ]
         
         # Clear NLOS zones
-        # Clear NLOS zones
         self.parent.channel_conditions.nlos_zones.clear()
         self.parent.channel_conditions.moving_nlos_zones.clear()
         self.parent.nlos_manager.zone_colors.clear()
@@ -441,4 +476,3 @@ class FileManager:
         # Reset target point
         self.parent.point = (0.0, 0.0)
         self.parent.plot_items['target_point_marker'].setData([], [])
-

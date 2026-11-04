@@ -28,6 +28,7 @@ coverage.xml
 
 # AI training runtime artifacts
 runs/
+RL test 1 data/
 unused/
 checkpoints/*.resume.pt
 checkpoints/*.resume.pt.*
