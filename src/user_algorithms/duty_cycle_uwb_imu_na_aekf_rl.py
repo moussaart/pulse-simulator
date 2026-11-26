@@ -68,7 +68,7 @@ class DutyCycleUwbImuFusionNaAekfRLAlgorithm(DutyCycleUwbImuFusionNaAekf2Algorit
     #      (e.g., "DoubleDQN_20261105_0258.pt", "PPObest_training_session_continuous_20261104_2230.pt")
     #   3) An absolute or relative path to any .pt checkpoint file
     # =========================================================================
-    SELECTED_MODEL: str = "RecrrentGRU"
+    SELECTED_MODEL: str = "PPO_continuous"
 
     # Action boundaries for continuous agents
     PERIOD_BOUNDS: Tuple[float, float] = (0.5, 12.0)

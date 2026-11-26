@@ -5,72 +5,92 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PULSE Simulator - Quick Start</title>
     <meta name="description" content="Get up and running with PULSE Simulator in 5 minutes. Minimal example, complete workflow, and AI training quick start.">
-    <link rel="icon" type="image/x-icon" href="../assets/logo.ico">
+    <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+    <link rel="alternate icon" type="image/png" href="assets/logo.png">
+    <meta name="theme-color" content="#173861">
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+
+    <!-- Apply saved theme before paint -->
+    <script>(function(){try{var t=localStorage.getItem('theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
     <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="page-doc">
+    <a class="skip-link" href="#main">Skip to content</a>
 
-    <nav class="sidebar" id="sidebar">
-        <div class="sidebar-header">
-            <div class="logo-container">
-                <img src="assets/logo.svg" alt="PULSE Logo" class="logo-icon">
-                <div class="logo-text">PULSE</div>
-            </div>
-            <p class="subtitle">Simulator Docs v1.0</p>
-            <div class="theme-switch-wrapper">
-                <label class="theme-switch" for="checkbox">
-                    <input type="checkbox" id="checkbox" />
-                    <div class="slider round"></div>
-                </label>
-                <em>Dark Mode</em>
-            </div>
+    <header class="topbar">
+        <button class="icon-btn nav-toggle" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <a class="brand" href="../index.html" aria-label="PULSE Simulator documentation home">
+            <img class="brand-mark logo-light" src="assets/logo-mark.svg" alt="" width="46" height="30">
+            <img class="brand-mark logo-dark" src="assets/logo-mark-dark.svg" alt="" width="46" height="30">
+            <span class="brand-text"><span class="brand-name">PULSE</span><span class="brand-sub">Simulator Documentation</span></span>
+        </a>
+        <div class="topbar-actions">
+            <span class="version-pill">v1.0</span>
+            <a class="icon-btn" href="https://github.com/moussaart/pulse-simulator" target="_blank" rel="noopener" aria-label="GitHub repository"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+            <button class="icon-btn theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+            <a class="btn btn-primary btn-sm topbar-download pulse-download-link" href="#" download>Download</a>
         </div>
-        <ul class="nav-links">
-            <li><a href="../index.html">Introduction</a></li>
-            <li><a href="quickstart.html" class="active">Quick Start</a></li>
-            <li><a href="interface.html">User Guide</a></li>
-            <li><a href="architecture.html">Architecture</a></li>
-            <li><a href="simulation.html">Technical Reference</a></li>
-            <li><a href="ai_training.html">AI Training</a></li>
-            <li><a href="api_reference.html">API Reference</a></li>
-            <li><a href="advanced.html">Developer Guide</a></li>
-            <li><a href="researchers.html">Researchers</a></li>
-            <li><a href="license.html">License</a></li>
-        </ul>
-        <div class="sidebar-footer">
-             <p>&copy; 2026 PULSE Project</p>
-             <div style="margin-top: 10px; font-size: 0.85rem;">
-                <p style="margin-bottom: 5px; color: var(--text-tertiary);">Developed by <a href="https://tahamoussa.info/" target="_blank" style="font-weight: 500; color: var(--text-secondary);">Taha Moussa</a></p>
-                <div style="display: flex; gap: 10px;">
-                    <a href="https://www.linkedin.com/in/moussa-taha/" target="_blank" style="font-size: 0.8rem;">LinkedIn</a>
-                    <a href="https://github.com/moussaart" target="_blank" style="font-size: 0.8rem;">GitHub</a>
-                </div>
-             </div>
-        </div>
-    </nav>
+    </header>
 
-    <main class="content-wrapper">
-        <div class="content">
-            
-            <section id="quickstart" class="doc-section">
-                <h1>Quick Start</h1>
-                <p class="lead">Get a simulation running in under 5 minutes — from installation to your first results.</p>
-                <hr>
+    <div class="shell">
+        <aside class="sidebar" id="sidebar" aria-label="Documentation">
+            <nav class="sidebar-nav">
+                <p class="nav-group">Getting started</p>
+                <ul class="nav-list">
+                    <li><a href="../index.html">Introduction</a></li>
+                    <li><a href="quickstart.html" class="active" aria-current="page">Quick Start</a></li>
+                    <li><a href="interface.html">User Guide</a></li>
+                </ul>
+                <p class="nav-group">Concepts &amp; reference</p>
+                <ul class="nav-list">
+                    <li><a href="architecture.html">Architecture</a></li>
+                    <li><a href="simulation.html">Technical Reference</a></li>
+                    <li><a href="ai_training.html">AI Training</a></li>
+                    <li><a href="api_reference.html">API Reference</a></li>
+                    <li><a href="advanced.html">Developer Guide</a></li>
+                </ul>
+                <p class="nav-group">Project</p>
+                <ul class="nav-list">
+                    <li><a href="researchers.html">Researchers</a></li>
+                    <li><a href="license.html">License</a></li>
+                </ul>
+            </nav>
+            <div class="sidebar-meta">
+                <p>Version 1.0 · MIT License</p>
+                <p>Developed by <a href="https://tahamoussa.info/" target="_blank" rel="noopener">Taha Moussa</a></p>
+                <p><a href="https://www.linkedin.com/in/moussa-taha/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/moussaart" target="_blank" rel="noopener">GitHub</a></p>
+            </div>
+        </aside>
+        <div class="scrim" data-nav-close></div>
+
+        <main id="main" class="main">
+            <article class="doc">
+
+                <section id="quickstart" class="doc-section">
+                <header class="page-header">
+                    <p class="eyebrow">Getting started</p>
+                    <h1>Quick Start</h1>
+                    <p class="lead">Get a simulation running in under 5 minutes, from installation to your first results.</p>
+                </header>
 
                 <!-- ====== STEP 1 ====== -->
-                <h3>1. Install & Launch</h3>
+                <h2>1. Install &amp; Launch</h2>
 
                 <div class="concept-grid">
                     <div class="card">
-                        <div class="card-icon">🖥️ Windows</div>
-                        <h4>Option A: Installer (Fastest)</h4>
-                        <p>Download and run the Windows installer — no Python required.</p>
-                        <a href="#" class="btn btn-primary pulse-download-link" download style="margin-top: 1rem; display: inline-block;">Download Installer</a>
+                        <p class="card-label">Windows</p>
+                        <h3>Option A: Installer (Fastest)</h3>
+                        <p>Download and run the Windows installer, no Python required.</p>
+                        <a href="#" class="btn btn-primary pulse-download-link" download>Download Installer</a>
                     </div>
                     <div class="card">
-                        <div class="card-icon">🐍 Python</div>
-                        <h4>Option B: From Source</h4>
-                        <pre style="margin-top: 0.5rem;"><code>git clone https://github.com/moussaart/pulse-simulator.git
+                        <p class="card-label">Python</p>
+                        <h3>Option B: From Source</h3>
+                        <pre><code>git clone https://github.com/moussaart/pulse-simulator.git
 cd pulse-simulator
 pip install -r requirements.txt
 python main.py</code></pre>
@@ -80,47 +100,47 @@ python main.py</code></pre>
                 <hr>
 
                 <!-- ====== STEP 2 ====== -->
-                <h3>2. Your First Simulation (2 minutes)</h3>
+                <h2>2. Your First Simulation (2 minutes)</h2>
                 <p>When the application opens, you'll see the main dashboard with a default scenario already loaded.</p>
 
                 <div class="step">
-                    <h4>Step 1: Check the Default Scene</h4>
+                    <h3>Step 1: Check the Default Scene</h3>
                     <p>You should see <strong>4 anchors</strong> (blue triangles) placed at the corners of the room and a <strong>tag</strong> (moving circle) with a predefined trajectory.</p>
                 </div>
 
                 <div class="step">
-                    <h4>Step 2: Choose an Algorithm</h4>
+                    <h3>Step 2: Choose an Algorithm</h3>
                     <p>In the <strong>Localization Algorithm</strong> panel on the right sidebar, select one of the built-in algorithms:</p>
                     <ul>
-                        <li><strong>Trilateration</strong> — Simple geometric solution (fastest, no filtering)</li>
-                        <li><strong>Extended Kalman Filter (EKF)</strong> — Recommended for most scenarios</li>
-                        <li><strong>NLOS-Aware AEKF</strong> — Best accuracy in environments with obstacles</li>
+                        <li><strong>Trilateration:</strong> Simple geometric solution (fastest, no filtering)</li>
+                        <li><strong>Extended Kalman Filter (EKF):</strong> Recommended for most scenarios</li>
+                        <li><strong>NLOS-Aware AEKF:</strong> Best accuracy in environments with obstacles</li>
                     </ul>
                 </div>
 
                 <div class="step">
-                    <h4>Step 3: Press ▶ Start</h4>
+                    <h3>Step 3: Press ▶ Start</h3>
                     <p>Click the <strong>Play</strong> button in the toolbar. The tag will start moving along its trajectory. Watch:</p>
                     <ul>
                         <li>The <strong>green trail</strong> (estimated position) vs the <strong>blue trail</strong> (ground truth)</li>
-                        <li>Signal rays changing from <span style="color: #4caf50; font-weight: bold;">green (LOS)</span> to <span style="color: #f44336; font-weight: bold;">red (NLOS)</span> as the tag moves behind obstacles</li>
+                        <li>Signal rays changing from <span class="tag tag-los">green (LOS)</span> to <span class="tag tag-nlos">red (NLOS)</span> as the tag moves behind obstacles</li>
                     </ul>
                 </div>
 
                 <div class="step">
-                    <h4>Step 4: Open Analysis Windows</h4>
+                    <h3>Step 4: Open Analysis Windows</h3>
                     <p>Go to <strong>View</strong> menu and open:</p>
                     <ul>
-                        <li><strong>CIR Plot</strong> — Watch the Channel Impulse Response update in real-time</li>
-                        <li><strong>Distance Plot</strong> — Compare measured vs. true distances for each anchor</li>
-                        <li><strong>Error Metrics</strong> — Track RMSE and CDF plots</li>
+                        <li><strong>CIR Plot:</strong> Watch the Channel Impulse Response update in real-time</li>
+                        <li><strong>Distance Plot:</strong> Compare measured vs. true distances for each anchor</li>
+                        <li><strong>Error Metrics:</strong> Track RMSE and CDF plots</li>
                     </ul>
                 </div>
 
                 <hr>
 
                 <!-- ====== STEP 3 ====== -->
-                <h3>3. Add Obstacles (NLOS Testing)</h3>
+                <h2>3. Add Obstacles (NLOS Testing)</h2>
                 <p>To see how algorithms handle Non-Line-of-Sight conditions:</p>
                 <ol>
                     <li>Open the <strong>NLOS Obstacles</strong> panel</li>
@@ -131,35 +151,35 @@ python main.py</code></pre>
                 </ol>
 
                 <div class="info-box">
-                    <h3>Tip: Material Properties</h3>
+                    <p class="callout-title">Tip: Material Properties</p>
                     <p>Right-click any obstacle to change its material (Concrete, Glass, Wood). Each material has different signal attenuation properties, creating realistic NLOS conditions.</p>
                 </div>
 
                 <hr>
 
                 <!-- ====== STEP 4 ====== -->
-                <h3>4. Quick Start: AI Training</h3>
+                <h2>4. Quick Start: AI Training</h2>
                 <p>Train an RL agent to intelligently select anchors in 3 steps:</p>
 
                 <div class="step">
-                    <h4>Step 1: Start the AI Server</h4>
+                    <h3>Step 1: Start the AI Server</h3>
                     <p>In the PULSE GUI, click <strong>🤖 Start AI</strong>. This opens the AI Training window. Set the port (default: <code>5555</code>) and click <strong>▶ Start Training</strong>.</p>
                 </div>
 
                 <div class="step">
-                    <h4>Step 2: Install the Client Package</h4>
+                    <h3>Step 2: Install the Client Package</h3>
                     <pre><code>cd external_ai_client
 pip install -e .
 pip install gymnasium numpy</code></pre>
                 </div>
 
                 <div class="step">
-                    <h4>Step 3: Run the Training Agent</h4>
+                    <h3>Step 3: Run the Training Agent</h3>
                     <pre><code>python train_agent.py</code></pre>
                     <p>The agent will connect to the simulator and start training. Watch the GUI update as the agent learns to select the best anchors.</p>
                 </div>
 
-                <h4>Minimal Custom RL Agent</h4>
+                <h3>Minimal Custom RL Agent</h3>
                 <pre><code>from pulse_ai_client import PulseRLEnv
 
 # Connect to running PULSE simulator
@@ -181,29 +201,25 @@ env.close()</code></pre>
                 <hr>
 
                 <!-- ====== NEXT STEPS ====== -->
-                <h3>What's Next?</h3>
+                <h2>What's Next?</h2>
                 <div class="concept-grid">
                     <div class="card">
-                        <div class="card-icon">📘</div>
-                        <h4>User Guide</h4>
+                        <h3>User Guide</h3>
                         <p>Learn all GUI features: anchors, obstacles, trajectory design, analysis windows.</p>
                         <p><a href="interface.html">→ Read the User Guide</a></p>
                     </div>
                     <div class="card">
-                        <div class="card-icon">🏗️</div>
-                        <h4>Architecture</h4>
+                        <h3>Architecture</h3>
                         <p>Understand how the physics engine, localization, and AI modules interact.</p>
                         <p><a href="architecture.html">→ Explore Architecture</a></p>
                     </div>
                     <div class="card">
-                        <div class="card-icon">🤖</div>
-                        <h4>AI Training</h4>
+                        <h3>AI Training</h3>
                         <p>Deep dive into the RL environment, reward design, and data collection APIs.</p>
                         <p><a href="ai_training.html">→ AI Training Guide</a></p>
                     </div>
                     <div class="card">
-                        <div class="card-icon">📐</div>
-                        <h4>API Reference</h4>
+                        <h3>API Reference</h3>
                         <p>Complete method-by-method reference for all PULSE APIs and the TCP protocol.</p>
                         <p><a href="api_reference.html">→ API Reference</a></p>
                     </div>
@@ -211,12 +227,30 @@ env.close()</code></pre>
 
             </section>
 
-            <footer class="footer">
-                <p>&copy; 2026 PULSE Project.</p>
-            </footer>
+                <nav class="pager" aria-label="Previous and next page">
+                    <a class="pager-prev" href="../index.html"><span>Previous</span><strong>Introduction</strong></a>
+                    <a class="pager-next" href="interface.html"><span>Next</span><strong>User Guide</strong></a>
+                </nav>
+            </article>
 
-        </div>
-    </main>
+            <aside class="toc" aria-label="On this page" hidden>
+                <p class="toc-title">On this page</p>
+                <ol class="toc-list"></ol>
+            </aside>
+
+            <footer class="site-footer">
+                <div class="footer-brand">
+                    <img class="logo-light" src="assets/logo-mark.svg" alt="" width="37" height="24">
+                    <img class="logo-dark" src="assets/logo-mark-dark.svg" alt="" width="37" height="24">
+                    <p><strong>PULSE Simulator</strong>&copy; 2026 PULSE Project · MIT License</p>
+                </div>
+                <div class="footer-links">
+                    <p>IRISA Laboratory (Granit team) · University of Rennes</p>
+                    <p>Developed by <a href="https://tahamoussa.info/" target="_blank" rel="noopener">Taha Moussa</a> · <a href="https://www.linkedin.com/in/moussa-taha/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/moussaart" target="_blank" rel="noopener">GitHub</a></p>
+                </div>
+            </footer>
+        </main>
+    </div>
 
     <script src="script.js"></script>
 </body>
